@@ -66,6 +66,7 @@ interface FamilyOverviewProps {
   lastSyncTimestamp?: number;
   onNavigateToFitCity?: () => void;
   onNavigateToBerjaga?: () => void;
+  onNavigateToThobibCilik?: () => void;
   onOpenSymptomChecker?: () => void;
   onTriggerEmergency?: (conditionTitle: string, conditionKey?: string) => void;
   onOpenOfflineVault?: () => void;
@@ -91,6 +92,7 @@ export const FamilyOverview: React.FC<FamilyOverviewProps> = ({
   lastSyncTimestamp,
   onNavigateToFitCity,
   onNavigateToBerjaga,
+  onNavigateToThobibCilik,
   onOpenSymptomChecker,
   onTriggerEmergency,
   onOpenOfflineVault,
@@ -906,11 +908,21 @@ export const FamilyOverview: React.FC<FamilyOverviewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0 relative z-10">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0 relative z-10">
+            {onNavigateToThobibCilik && (
+              <button
+                type="button"
+                onClick={onNavigateToThobibCilik}
+                className="px-4 py-3 rounded-xl bg-teal-800/80 hover:bg-teal-700 border border-teal-500/50 text-white font-bold text-xs shadow-sm transition-all active:scale-95 flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <span>Program Thobib (Bekam) Cilik</span>
+                <ChevronRight className="w-4 h-4 text-teal-200" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onNavigateToBerjaga}
-              className="px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-slate-950 font-black text-xs shadow-md transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
+              className="px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-slate-950 font-black text-xs shadow-md transition-all active:scale-95 flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4 text-slate-950" />
               <span>Buka Modul BERJAGA</span>

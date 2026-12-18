@@ -45,7 +45,7 @@ export const AiPredictionModal: React.FC<AiPredictionModalProps> = ({
       if (data.success && data.data) {
         setResult({
           ...data.data,
-          source: data.source || "gemini-3.8-flash",
+          source: data.source || "gemini-4-hydrogen",
           generatedAt: new Date().toLocaleTimeString("id-ID")
         });
       } else {

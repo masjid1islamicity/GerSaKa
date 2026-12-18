@@ -83,7 +83,7 @@ export const MedicalSecondOpinionPanel: React.FC<MedicalSecondOpinionPanelProps>
           recommendedQuestionsForDoctor: raw.recommendedQuestionsForDoctor || [],
           suggestedDiagnosticTests: raw.suggestedDiagnosticTests || [],
           holisticLimoCityPlan: raw.holisticLimoCityPlan || "Terapi gaya hidup sirkadian teratur.",
-          sourceModel: resJson.source || "Gemini 3.8 Flash Clinical AI",
+          sourceModel: resJson.source || "Gemini 4 Hydrogen Clinical AI",
         };
         setSecondOpinion(opinion);
       } else {
@@ -237,7 +237,7 @@ export const MedicalSecondOpinionPanel: React.FC<MedicalSecondOpinionPanelProps>
               <span>Jalankan Analisis AI Medical Second Opinion</span>
             </button>
             <p className="text-[10px] text-slate-500 mt-2">
-              Didukung oleh mesin penalaran klinis Gemini 3.8 Flash & protokol LimoCity
+              Didukung oleh mesin penalaran klinis Gemini 4 Hydrogen & protokol LimoCity
             </p>
           </div>
         </div>

@@ -25,6 +25,8 @@ if (geminiApiKey) {
   });
 }
 
+const GEMINI_MODEL = "gemini-4-hydrogen";
+
 // AI Response In-Memory Cache & Rate Limit Backoff Manager
 const aiCache = new Map<string, { data: any; expiry: number }>();
 let geminiRateLimitedUntil = 0;
@@ -48,6 +50,16 @@ function isGeminiRateLimited(): boolean {
   return Date.now() < geminiRateLimitedUntil;
 }
 
+function parseGeminiJson(rawText: string | undefined): any {
+  const cleaned = (rawText || "{}")
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+  return JSON.parse(cleaned || "{}");
+}
+
 function handleGeminiError(error: any, context: string) {
   const errStr = String(error?.message || error || "");
   const isQuota = (error as any)?.status === 429 ||
@@ -56,8 +68,11 @@ function handleGeminiError(error: any, context: string) {
     errStr.includes("RESOURCE_EXHAUSTED");
 
   if (isQuota) {
-    geminiRateLimitedUntil = Date.now() + 15000; // 15s backoff
-    console.info(`[Notice] ${context}: Quota reached; seamlessly activating clinical biometric heuristics.`);
+    const retryMatch = errStr.match(/retryDelay["']?\s*[:=]\s*["']?([\d.]+)s/i) ||
+      errStr.match(/retry\s+in\s+([\d.]+)s/i);
+    const delaySec = retryMatch ? Math.min(65, Math.max(15, Math.ceil(Number(retryMatch[1])) + 2)) : 30;
+    geminiRateLimitedUntil = Math.max(geminiRateLimitedUntil, Date.now() + delaySec * 1000);
+    console.info(`[Notice] ${context}: Quota reached; backing off ${delaySec}s and activating clinical biometric heuristics.`);
   } else {
     console.info(`[Notice] ${context}: Activating clinical heuristic engine fallback.`);
   }
@@ -126,7 +141,7 @@ Berikan output dalam format JSON murni (tanpa tanda kutip markdown \`\`\`json) d
 
       try {
         const response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: GEMINI_MODEL,
           contents: prompt,
           config: {
             temperature: 0.2,
@@ -134,9 +149,8 @@ Berikan output dalam format JSON murni (tanpa tanda kutip markdown \`\`\`json) d
           },
         });
 
-        const text = response.text || "{}";
-        const parsed = JSON.parse(text);
-        const result = { success: true, source: "gemini-3.8-flash", data: parsed };
+        const parsed = parseGeminiJson(response.text);
+        const result = { success: true, source: GEMINI_MODEL, data: parsed };
         setCachedAiResponse(cacheKey, result, 300);
         return res.json(result);
       } catch (geminiErr) {
@@ -248,7 +262,13 @@ app.post("/api/ai/nutrition-plan", async (req, res) => {
     const sleepPct = Math.round((sleepCurrent / (sleepTarget || 7.5)) * 100);
     const isSleepAchieved = sleepPct >= 100;
 
-    if (ai) {
+    const nutritionCacheKey = `nutrition-${patient.id || patient.name}-${waterCurrent}-${stepsCurrent}-${sleepCurrent}`;
+    const cachedNutrition = getCachedAiResponse(nutritionCacheKey);
+    if (cachedNutrition) {
+      return res.json(cachedNutrition);
+    }
+
+    if (ai && !isGeminiRateLimited()) {
       const prompt = `Anda adalah Ahli Gizi Klinis (Sp.GK) platform Rumah Sehat GerSaKa LimoCity Therapy.
 Buat rencana nutrisi personal harian dan saran makanan spesifik berdasarkan Capaian Target Kesehatan Harian (Health Goals) untuk pasien berikut:
 Nama: ${patient.name}, Usia: ${patient.age}, Profil Kesehatan: ${patient.medicalHistory || "Sehat"}, Target: ${goal || "Kebugaran & Imunitas Keluarga"}.
@@ -322,17 +342,23 @@ Keluarkan dalam format JSON murni:
   }
 }`;
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
-        contents: prompt,
-        config: {
-          temperature: 0.3,
-          responseMimeType: "application/json",
-        },
-      });
+      try {
+        const response = await ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: prompt,
+          config: {
+            temperature: 0.3,
+            responseMimeType: "application/json",
+          },
+        });
 
-      const parsed = JSON.parse(response.text || "{}");
-      return res.json({ success: true, data: parsed });
+        const parsed = parseGeminiJson(response.text);
+        const result = { success: true, source: GEMINI_MODEL, data: parsed };
+        setCachedAiResponse(nutritionCacheKey, result, 300);
+        return res.json(result);
+      } catch (geminiErr) {
+        handleGeminiError(geminiErr, "Gemini nutrition plan");
+      }
     }
 
     // Default Fallback Nutrition Plan with Dynamic Health Goals Integration
@@ -625,10 +651,11 @@ app.post("/api/ai/chat", async (req, res) => {
       return res.status(400).json({ error: "Pesan tidak boleh kosong." });
     }
 
-    if (ai) {
-      const response = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
-        contents: `Anda adalah Dokter Spesialis & Konselor Medis Daring GerSaKa LimoCity Therapy berlisensi.
+    if (ai && !isGeminiRateLimited()) {
+      try {
+        const response = await ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: `Anda adalah Dokter Spesialis & Konselor Medis Daring GerSaKa LimoCity Therapy berlisensi.
 Jawablah pertanyaan pasien dengan bahasa Indonesia yang empati, ilmiah, jelas, menenangkan, dan sertakan saran tindakan praktis atau kapan harus segera ke faskes terdekat.
 
 Konteks Pasien Terhubung:
@@ -636,15 +663,18 @@ ${JSON.stringify(patientContext || {})}
 
 Pertanyaan Pasien:
 "${message}"`,
-        config: {
-          temperature: 0.4,
-        },
-      });
+          config: {
+            temperature: 0.4,
+          },
+        });
 
-      return res.json({
-        success: true,
-        reply: response.text || "Terima kasih atas pertanyaannya. Harap pastikan menjaga hidrasi dan istirahat yang cukup.",
-      });
+        return res.json({
+          success: true,
+          reply: response.text || "Terima kasih atas pertanyaannya. Harap pastikan menjaga hidrasi dan istirahat yang cukup.",
+        });
+      } catch (geminiErr) {
+        handleGeminiError(geminiErr, "Gemini chat");
+      }
     }
 
     return res.json({
@@ -660,12 +690,21 @@ Pertanyaan Pasien:
 // AI Personalized Daily Health Tips Endpoint
 app.post("/api/ai/daily-tips", async (req, res) => {
   try {
-    const { patient } = req.body;
+    const { patient, forceRefresh } = req.body;
     if (!patient) {
       return res.status(400).json({ error: "Data pasien diperlukan." });
     }
 
-    if (ai) {
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const cacheKey = `daily-tips-${patient.id || patient.name}-${todayKey}`;
+    if (!forceRefresh) {
+      const cached = getCachedAiResponse(cacheKey);
+      if (cached) {
+        return res.json(cached);
+      }
+    }
+
+    if (ai && !isGeminiRateLimited()) {
       const prompt = `Anda adalah Dokter Spesialis Kedokteran Keluarga & Fisioterapis Senior dari GerSaKa (Gerakan Sehat Keluarga LimoCity Therapy).
 Buatlah 3 atau 4 saran kesehatan singkat harian (Daily Health Tips) berbasis AI yang dipersonalisasi khusus untuk anggota keluarga berikut berdasarkan data biometrik, tanda vital, usia, dan riwayat klinisnya hari ini:
 
@@ -708,32 +747,33 @@ Keluarkan dalam format JSON murni (tanpa \`\`\`json markdown):
   ]
 }`;
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
-        contents: prompt,
-        config: {
-          temperature: 0.65,
-          responseMimeType: "application/json",
-        },
-      });
-
-      let cleanText = (response.text || "{}").trim();
-      cleanText = cleanText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
-      let parsed = {};
       try {
-        parsed = JSON.parse(cleanText);
-      } catch (e) {
-        console.error("Failed to parse Gemini daily tips JSON:", cleanText);
+        const response = await ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: prompt,
+          config: {
+            temperature: 0.65,
+            responseMimeType: "application/json",
+          },
+        });
+
+        const parsed = parseGeminiJson(response.text);
+        if (parsed && Array.isArray(parsed.tips) && parsed.tips.length > 0) {
+          const result = {
+            success: true,
+            source: GEMINI_MODEL,
+            data: parsed,
+          };
+          setCachedAiResponse(cacheKey, result, 600);
+          return res.json(result);
+        }
+      } catch (geminiErr) {
+        handleGeminiError(geminiErr, "Gemini daily tips");
       }
-      return res.json({
-        success: true,
-        source: "gemini-3.8-flash",
-        data: parsed,
-      });
     }
 
-    // Heuristic fallback if AI unavailable
-    return res.json({
+    // Heuristic fallback if AI unavailable or rate-limited
+    const fallbackResult = {
       success: true,
       source: "gersaka-clinical-heuristics",
       data: {
@@ -784,7 +824,9 @@ Keluarkan dalam format JSON murni (tanpa \`\`\`json markdown):
           }
         ]
       }
-    });
+    };
+    setCachedAiResponse(cacheKey, fallbackResult, 120);
+    return res.json(fallbackResult);
   } catch (error: any) {
     console.error("Error in /api/ai/daily-tips:", error);
     res.status(500).json({ error: error.message || "Gagal menyusun saran harian." });
@@ -801,7 +843,7 @@ app.post("/api/ai/smart-goals-notification", async (req, res) => {
 
     const pct = Number(milestonePercent || Math.round((currentValue / (targetValue || 1)) * 100));
 
-    if (ai) {
+    if (ai && !isGeminiRateLimited()) {
       const prompt = `Anda adalah AI Health Coach & Spesialis Kedokteran Olahraga GerSaKa LimoCity Therapy.
 Anggota keluarga (${patient.name}, ${patient.age} tahun, peran: ${patient.role}, riwayat medis: ${patient.medicalHistory || "Sehat"}) baru saja mencapai tonggak capaian target harian:
 - Kategori Target: ${goal.title || goal.category}
@@ -820,27 +862,24 @@ Keluarkan dalam format JSON murni (tanpa \`\`\`json markdown):
   "celebratoryEmoji": "🏆" | "🔥" | "⚡" | "✨" | "🎉"
 }`;
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
-        contents: prompt,
-        config: {
-          temperature: 0.7,
-          responseMimeType: "application/json",
-        },
-      });
-
-      let cleanText = (response.text || "{}").trim();
-      cleanText = cleanText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
-      let parsed = {};
       try {
-        parsed = JSON.parse(cleanText);
+        const response = await ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: prompt,
+          config: {
+            temperature: 0.7,
+            responseMimeType: "application/json",
+          },
+        });
+
+        const parsed = parseGeminiJson(response.text);
         return res.json({
           success: true,
-          source: "gemini-3.8-flash",
+          source: GEMINI_MODEL,
           data: parsed,
         });
       } catch (err) {
-        console.warn("Gemini parse failed for smart goal, using fallback:", err);
+        handleGeminiError(err, "Gemini smart goals notification");
       }
     }
 
@@ -905,7 +944,13 @@ app.post("/api/ai/goals-reminder", async (req, res) => {
     const hour = Number(currentHour || new Date().getHours());
     const laggingNames = (laggingGoals || []).map((g: any) => `${g.title} (${g.currentValue}/${g.targetValue} ${g.unit})`).join(", ");
 
-    if (ai) {
+    const reminderCacheKey = `goals-reminder-${patient.id || patient.name}-${pct}-${hour}`;
+    const cachedReminder = getCachedAiResponse(reminderCacheKey);
+    if (cachedReminder) {
+      return res.json(cachedReminder);
+    }
+
+    if (ai && !isGeminiRateLimited()) {
       const prompt = `Anda adalah AI Clinical Health Coach & Konsultan Kedokteran Preventif GerSaKa LimoCity Therapy.
 Pengguna (${patient.name}, ${patient.age} tahun, peran keluarga: ${patient.role}, riwayat medis: ${patient.medicalHistory || "Sehat"}) saat ini mendekati akhir hari (pukul ${hour}:00 WIB) tetapi baru mencapai ${pct}% dari seluruh target kesehatan hariannya (< 50%).
 Target yang masih tertinggal: ${laggingNames || "Langkah kaki dan hidrasi air"}.
@@ -927,23 +972,20 @@ Keluarkan dalam format JSON murni (tanpa \`\`\`json markdown):
   "encouragementQuote": "Kalimat mutiara motivasi sehat keluarga LimoCity."
 }`;
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
-        contents: prompt,
-        config: {
-          temperature: 0.5,
-          responseMimeType: "application/json",
-        },
-      });
-
-      let cleanText = (response.text || "{}").trim();
-      cleanText = cleanText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
-      let parsed = {};
       try {
-        parsed = JSON.parse(cleanText);
-        return res.json({
+        const response = await ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: prompt,
+          config: {
+            temperature: 0.5,
+            responseMimeType: "application/json",
+          },
+        });
+
+        const parsed = parseGeminiJson(response.text);
+        const result = {
           success: true,
-          source: "gemini-3.8-flash",
+          source: GEMINI_MODEL,
           reminder: {
             id: `rem-${Date.now()}`,
             memberId: patient.id,
@@ -952,9 +994,11 @@ Keluarkan dalam format JSON murni (tanpa \`\`\`json markdown):
             overallProgressPct: pct,
             ...parsed,
           }
-        });
+        };
+        setCachedAiResponse(reminderCacheKey, result, 300);
+        return res.json(result);
       } catch (err) {
-        console.warn("Gemini parse failed for goals reminder, using fallback:", err);
+        handleGeminiError(err, "Gemini goals reminder");
       }
     }
 
@@ -1024,7 +1068,13 @@ app.post("/api/ai/second-opinion", async (req, res) => {
       return res.status(400).json({ error: "Data pasien diperlukan." });
     }
 
-    if (ai) {
+    const secondOpinionKey = `second-opinion-${patient.id || patient.name}-${doctor?.id || "doc"}-${userNotes || "routine"}`;
+    const cachedSecondOpinion = getCachedAiResponse(secondOpinionKey);
+    if (cachedSecondOpinion) {
+      return res.json(cachedSecondOpinion);
+    }
+
+    if (ai && !isGeminiRateLimited()) {
       const prompt = `Anda adalah Dokter Konsultan Senior & Spesialis Medical Second Opinion GerSaKa LimoCity Healthcare Network.
 Tugas Anda adalah melakukan telaah mendalam independen ("Medical Second Opinion") terhadap rekam medis pasien sebelum pasien memulai sesi konsultasi video tatap muka dengan dokter spesialis (${doctor?.name || "Dokter Spesialis"}, Spesialisasi: ${doctor?.specialty || "Umum"}).
 
@@ -1071,27 +1121,26 @@ Keluarkan dalam format JSON murni (tanpa \`\`\`json markdown):
   "holisticLimoCityPlan": "Saran terapi suportif sirkadian, nutrisi thayyib, dan aktivitas harian LimoCity"
 }`;
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
-        contents: prompt,
-        config: {
-          temperature: 0.4,
-          responseMimeType: "application/json",
-        },
-      });
-
-      let cleanText = (response.text || "{}").trim();
-      cleanText = cleanText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
-      let parsed = {};
       try {
-        parsed = JSON.parse(cleanText);
-        return res.json({
-          success: true,
-          source: "gemini-3.8-flash",
-          analysis: parsed,
+        const response = await ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: prompt,
+          config: {
+            temperature: 0.4,
+            responseMimeType: "application/json",
+          },
         });
+
+        const parsed = parseGeminiJson(response.text);
+        const result = {
+          success: true,
+          source: GEMINI_MODEL,
+          analysis: parsed,
+        };
+        setCachedAiResponse(secondOpinionKey, result, 300);
+        return res.json(result);
       } catch (err) {
-        console.warn("Gemini parse failed for second opinion, using fallback:", err);
+        handleGeminiError(err, "Gemini second opinion");
       }
     }
 
@@ -1265,7 +1314,7 @@ app.post("/api/ai/symptom-check", async (req, res) => {
     const dur = duration || "Beberapa jam terakhir";
     const isConscious = patientConscious !== false;
 
-    if (ai) {
+    if (ai && !isGeminiRateLimited()) {
       const prompt = `Anda adalah Dokter Spesialis Triase Medis & Konsultan Gawat Darurat AI Senior GerSaKa LimoCity Therapy Network.
 Lakukan penilaian klinis dan triase urgensi kesehatan secara presisi terhadap gejala fisik yang dialami oleh pasien berikut:
 
@@ -1326,7 +1375,7 @@ Keluarkan dalam format JSON murni (tanpa \`\`\`json markdown):
 
       try {
         const response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: GEMINI_MODEL,
           contents: prompt,
           config: {
             temperature: 0.3,
@@ -1334,12 +1383,10 @@ Keluarkan dalam format JSON murni (tanpa \`\`\`json markdown):
           },
         });
 
-        let cleanText = (response.text || "{}").trim();
-        cleanText = cleanText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
-        let parsed = JSON.parse(cleanText);
+        const parsed = parseGeminiJson(response.text);
         return res.json({
           success: true,
-          source: "gemini-3.8-flash",
+          source: GEMINI_MODEL,
           result: {
             id: `sym-chk-${Date.now()}`,
             patientId: patient.id,
@@ -1352,7 +1399,7 @@ Keluarkan dalam format JSON murni (tanpa \`\`\`json markdown):
           }
         });
       } catch (aiErr) {
-        console.warn("Gemini AI call or parse failed, smoothly falling back to clinical triage heuristics:", aiErr);
+        handleGeminiError(aiErr, "Gemini symptom check");
       }
     }
 
@@ -1689,7 +1736,13 @@ app.post("/api/ai/first-aid-guidance", async (req, res) => {
     const eta = ambulanceEtaMinutes || 4;
     const isConscious = patientConscious !== false;
 
-    if (ai) {
+    const firstAidKey = `first-aid-${patient.id || patient.name}-${conditionKey || "general"}-${isConscious}`;
+    const cachedFirstAid = getCachedAiResponse(firstAidKey);
+    if (cachedFirstAid) {
+      return res.json(cachedFirstAid);
+    }
+
+    if (ai && !isGeminiRateLimited()) {
       const prompt = `Anda adalah Dokter Spesialis Emergensi Medis & Kepala Tim Resusitasi Gawat Darurat LimoCity Emergency Response 119.
 Keluarga pasien sedang menghadapi situasi darurat di rumah dan sedang MENUNGGU AMBULANS TIBA (Estimasi Tiba: ${eta} menit).
 Berikan PANDUAN PERTOLONGAN PERTAMA (FIRST AID) LANGKAH-DEMI-LANGKAH YANG SANGAT JELAS, CEPAT, DAN AMAN untuk dilakukan oleh orang awam/keluarga demi menyelamatkan nyawa pasien.
@@ -1742,23 +1795,20 @@ Keluarkan dalam format JSON murni (tanpa \`\`\`json markdown):
   ]
 }`;
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
-        contents: prompt,
-        config: {
-          temperature: 0.3,
-          responseMimeType: "application/json",
-        },
-      });
-
-      let cleanText = (response.text || "{}").trim();
-      cleanText = cleanText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
-      let parsed = {};
       try {
-        parsed = JSON.parse(cleanText);
-        return res.json({
+        const response = await ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: prompt,
+          config: {
+            temperature: 0.3,
+            responseMimeType: "application/json",
+          },
+        });
+
+        const parsed = parseGeminiJson(response.text);
+        const result = {
           success: true,
-          source: "gemini-3.8-flash",
+          source: GEMINI_MODEL,
           guidance: {
             id: `fa-${Date.now()}`,
             conditionKey: conditionKey || "general",
@@ -1766,9 +1816,11 @@ Keluarkan dalam format JSON murni (tanpa \`\`\`json markdown):
             generatedAt: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB",
             ...parsed,
           },
-        });
+        };
+        setCachedAiResponse(firstAidKey, result, 300);
+        return res.json(result);
       } catch (err) {
-        console.warn("Gemini parse failed for first aid, using fallback:", err);
+        handleGeminiError(err, "Gemini first aid guidance");
       }
     }
 
@@ -2188,7 +2240,7 @@ Format output HARUS JSON murni tanpa markdown dengan skema:
 
       try {
         const response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: GEMINI_MODEL,
           contents: prompt,
           config: {
             temperature: 0.3,
@@ -2196,11 +2248,10 @@ Format output HARUS JSON murni tanpa markdown dengan skema:
           },
         });
 
-        const text = response.text?.trim() || "";
-        const parsed = JSON.parse(text);
+        const parsed = parseGeminiJson(response.text);
         const result = {
           ...parsed,
-          sourceModel: "Gemini 3.8 Flash (Holistic Family Psychology)",
+          sourceModel: "Gemini 4 Hydrogen (Holistic Family Psychology)",
         };
         setCachedAiResponse(cacheKey, result, 300);
         return res.json(result);
@@ -2334,7 +2385,7 @@ Berikan output HARUS dalam format JSON murni tanpa markdown dengan skema:
 
       try {
         const response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: GEMINI_MODEL,
           contents: prompt,
           config: {
             temperature: 0.2,
@@ -2342,8 +2393,7 @@ Berikan output HARUS dalam format JSON murni tanpa markdown dengan skema:
           },
         });
 
-        const text = response.text?.trim() || "";
-        const parsed = JSON.parse(text);
+        const parsed = parseGeminiJson(response.text);
         const result = {
           ...parsed,
           id: "AIHI-" + Date.now().toString(36).toUpperCase(),
@@ -2351,7 +2401,7 @@ Berikan output HARUS dalam format JSON murni tanpa markdown dengan skema:
           memberName: name,
           memberRole: role,
           generatedAt: new Date().toISOString(),
-          sourceModel: "Gemini 3.8 Flash (Clinical Biometrics Engine)",
+          sourceModel: "Gemini 4 Hydrogen (Clinical Biometrics Engine)",
         };
         setCachedAiResponse(cacheKey, result, 300);
         return res.json(result);
@@ -2604,7 +2654,7 @@ Berikan output HARUS dalam format JSON murni tanpa markdown dengan skema:
 
       try {
         const response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: GEMINI_MODEL,
           contents: prompt,
           config: {
             temperature: 0.2,
@@ -2612,14 +2662,13 @@ Berikan output HARUS dalam format JSON murni tanpa markdown dengan skema:
           },
         });
 
-        const text = response.text?.trim() || "";
-        const parsed = JSON.parse(text);
+        const parsed = parseGeminiJson(response.text);
         const result = {
           ...parsed,
           patientId: patient?.id || "fam-01",
           patientName: name,
           scannedAt: new Date().toISOString(),
-          sourceModel: "Gemini 3.8 Flash (Proactive Early Anomaly AI)",
+          sourceModel: "Gemini 4 Hydrogen (Proactive Early Anomaly AI)",
         };
         setCachedAiResponse(cacheKey, result, 300);
         return res.json(result);
@@ -2803,7 +2852,7 @@ Output HARUS format JSON murni tanpa markdown dengan skema:
 
       try {
         const response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: GEMINI_MODEL,
           contents: prompt,
           config: {
             temperature: 0.3,
@@ -2811,13 +2860,12 @@ Output HARUS format JSON murni tanpa markdown dengan skema:
           },
         });
 
-        const text = response.text?.trim() || "";
-        const parsed = JSON.parse(text);
+        const parsed = parseGeminiJson(response.text);
         const result = {
           ...parsed,
           id: "NUDGE-" + Date.now().toString(36).toUpperCase(),
           timestamp: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
-          sourceModel: "Gemini 3.8 Flash (Proactive AI Health Coach)",
+          sourceModel: "Gemini 4 Hydrogen (Proactive AI Health Coach)",
         };
         setCachedAiResponse(cacheKey, result, 300);
         return res.json(result);
@@ -3004,7 +3052,7 @@ Format output HARUS format JSON murni tanpa markdown dengan skema:
 
       try {
         const response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: GEMINI_MODEL,
           contents: prompt,
           config: {
             temperature: 0.3,
@@ -3012,13 +3060,12 @@ Format output HARUS format JSON murni tanpa markdown dengan skema:
           },
         });
 
-        const text = response.text?.trim() || "";
-        const parsed = JSON.parse(text);
+        const parsed = parseGeminiJson(response.text);
         const result = {
           id: "HYDRO-AI-" + Date.now().toString(36).toUpperCase(),
           timestamp: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
           ...parsed,
-          sourceModel: "Gemini 3.8 Flash (Smart Hydration Engine)",
+          sourceModel: "Gemini 4 Hydrogen (Smart Hydration Engine)",
         };
         setCachedAiResponse(cacheKey, result, 300);
         return res.json(result);

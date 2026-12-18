@@ -60,6 +60,11 @@ export default function App() {
 
   // Navigation Tab: "family" | "doctor" | "admin" | "fitcity" | "berjaga"
   const [currentTab, setCurrentTab] = useState<"family" | "doctor" | "admin" | "fitcity" | "berjaga">("family");
+  const [berjagaTarget, setBerjagaTarget] = useState<{
+    pillar: "bergerak" | "bekerja" | "berbekam" | "berdakwah" | "bersyariah" | "berjamaah" | "bermuamalah" | "bahagia_sejahtera";
+    mode: "dewasa" | "thobib_cilik";
+    key: number;
+  }>({ pillar: "bergerak", mode: "dewasa", key: 0 });
 
   // Clinical & Patient Data States
   const [members, setMembers] = useState<FamilyMember[]>(INITIAL_FAMILY_MEMBERS);
@@ -559,7 +564,14 @@ export default function App() {
             onShowToast={showToast}
             lastSyncTimestamp={lastSyncTimestamp}
             onNavigateToFitCity={() => setCurrentTab("fitcity")}
-            onNavigateToBerjaga={() => setCurrentTab("berjaga")}
+            onNavigateToBerjaga={() => {
+              setBerjagaTarget(prev => ({ pillar: "bergerak", mode: "dewasa", key: prev.key + 1 }));
+              setCurrentTab("berjaga");
+            }}
+            onNavigateToThobibCilik={() => {
+              setBerjagaTarget(prev => ({ pillar: "berbekam", mode: "thobib_cilik", key: prev.key + 1 }));
+              setCurrentTab("berjaga");
+            }}
             onOpenSymptomChecker={() => setIsSymptomCheckerOpen(true)}
             onTriggerEmergency={handleTriggerEmergencyFromSymptoms}
             onOpenOfflineVault={() => setIsOfflineVaultOpen(true)}
@@ -583,6 +595,9 @@ export default function App() {
             onSyncWearable={handleSyncWearable}
             isSyncing={isSyncing}
             onOpenHariKesehatan={() => setIsHariKesehatanModalOpen(true)}
+            initialPillar={berjagaTarget.pillar}
+            initialBerbekamMode={berjagaTarget.mode}
+            navigationKey={berjagaTarget.key}
           />
         )}
 

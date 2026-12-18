@@ -31,7 +31,7 @@ export const INITIAL_PROACTIVE_NUDGES: Record<string, HealthCoachNudge[]> = {
       ],
       hydrationAmountMl: 0,
       isCompleted: false,
-      sourceModel: "Gemini 3.8 Flash (Proactive AI Health Coach)",
+      sourceModel: "Gemini 4 Hydrogen (Proactive AI Health Coach)",
     },
     {
       id: "NUDGE-02",

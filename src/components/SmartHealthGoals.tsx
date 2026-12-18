@@ -375,7 +375,7 @@ export const SmartHealthGoals: React.FC<SmartHealthGoalsProps> = ({
       sourceWearable: `${patient.connectedWearable.brand} ${patient.connectedWearable.deviceName}`,
       timestamp: "10 menit lalu",
       isRead: false,
-      sourceAiModel: "Gemini 3.8 Flash Clinical Coach",
+      sourceAiModel: "Gemini 4 Hydrogen Clinical Coach",
     }
   ]);
 
@@ -461,7 +461,7 @@ export const SmartHealthGoals: React.FC<SmartHealthGoalsProps> = ({
         sourceWearable: `${patient.connectedWearable.brand} ${patient.connectedWearable.deviceName}`,
         timestamp: "Baru saja",
         isRead: false,
-        sourceAiModel: resJson.source || "Gemini 3.8 Flash Coach",
+        sourceAiModel: resJson.source || "Gemini 4 Hydrogen Coach",
       };
 
       setNotifications(prev => [newNotif, ...prev]);

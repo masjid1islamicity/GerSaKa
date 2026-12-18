@@ -157,34 +157,82 @@ export function getDefaultHealthInsights(patient: FamilyMember): AiHealthInsight
   };
 }
 
-export async function fetchAiHealthInsights(patient: FamilyMember): Promise<AiHealthInsightsData> {
-  try {
-    const response = await fetch("/api/ai/health-insights", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        patient,
-        memberRole: patient.role,
-        weeklySummary: {
-          avgHeartRate: patient.vitals.heartRate,
-          avgHrv: patient.vitals.hrvMs,
-          avgBP: patient.vitals.bloodPressure,
-          avgSleepHours: patient.vitals.sleepHours,
-          avgSteps: patient.vitals.steps,
-          avgStress: patient.vitals.stressLevel,
-        },
-      }),
-    });
+const HEALTH_INSIGHTS_CACHE_TTL_MS = 10 * 60 * 1000;
+const inFlightInsightsMap = new Map<string, Promise<AiHealthInsightsData>>();
 
-    if (response.ok) {
-      const data = await response.json();
-      if (data.weeklyVitalityScore && data.lifestyleRecommendations?.length > 0) {
-        return data as AiHealthInsightsData;
+export async function fetchAiHealthInsights(
+  patient: FamilyMember,
+  forceRefresh: boolean = false
+): Promise<AiHealthInsightsData> {
+  const cacheKey = `gersaka_health_insights_${patient.id}`;
+
+  if (!forceRefresh && typeof window !== "undefined") {
+    try {
+      const raw = sessionStorage.getItem(cacheKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.expiresAt > Date.now() && parsed.data) {
+          return parsed.data as AiHealthInsightsData;
+        }
       }
+    } catch {
+      // ignore storage errors
     }
-  } catch (err) {
-    console.warn("Falling back to local AI health insights engine:", err);
+
+    const existing = inFlightInsightsMap.get(patient.id);
+    if (existing) {
+      return existing;
+    }
   }
 
-  return getDefaultHealthInsights(patient);
+  const requestPromise = (async (): Promise<AiHealthInsightsData> => {
+    try {
+      const response = await fetch("/api/ai/health-insights", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          patient,
+          memberRole: patient.role,
+          weeklySummary: {
+            avgHeartRate: patient.vitals.heartRate,
+            avgHrv: patient.vitals.hrvMs,
+            avgBP: patient.vitals.bloodPressure,
+            avgSleepHours: patient.vitals.sleepHours,
+            avgSteps: patient.vitals.steps,
+            avgStress: patient.vitals.stressLevel,
+          },
+        }),
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        if (data.weeklyVitalityScore && data.lifestyleRecommendations?.length > 0) {
+          if (typeof window !== "undefined") {
+            try {
+              sessionStorage.setItem(
+                cacheKey,
+                JSON.stringify({ expiresAt: Date.now() + HEALTH_INSIGHTS_CACHE_TTL_MS, data })
+              );
+            } catch {
+              // ignore storage errors
+            }
+          }
+          return data as AiHealthInsightsData;
+        }
+      }
+    } catch {
+      // gracefully fall back to clinical heuristics
+    }
+
+    return getDefaultHealthInsights(patient);
+  })();
+
+  if (!forceRefresh) {
+    inFlightInsightsMap.set(patient.id, requestPromise);
+    requestPromise.finally(() => {
+      inFlightInsightsMap.delete(patient.id);
+    });
+  }
+
+  return requestPromise;
 }

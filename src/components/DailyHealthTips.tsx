@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { FamilyMember, DailyHealthTip, DailyHealthTipsResponse } from "../types";
 import { INITIAL_DAILY_HEALTH_TIPS } from "../data/mockData";
@@ -31,6 +31,46 @@ interface DailyHealthTipsProps {
   onShowToast?: (message: string, type: "success" | "info" | "warning") => void;
 }
 
+const DAILY_TIPS_CACHE_TTL_MS = 10 * 60 * 1000;
+const inFlightDailyTipsMap = new Map<string, Promise<any>>();
+
+function getCachedDailyTips(patientId: string): { success: boolean; data: any; source?: string } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const raw = sessionStorage.getItem(`gersaka_daily_tips_${patientId}_${todayKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.expiresAt > Date.now() && parsed.payload?.success && parsed.payload?.data) {
+      return parsed.payload;
+    }
+  } catch {
+    // ignore storage read errors
+  }
+  return null;
+}
+
+function setCachedDailyTips(patientId: string, payload: { success: boolean; data: any; source?: string }) {
+  if (typeof window === "undefined") return;
+  try {
+    const todayKey = new Date().toISOString().slice(0, 10);
+    sessionStorage.setItem(
+      `gersaka_daily_tips_${patientId}_${todayKey}`,
+      JSON.stringify({ expiresAt: Date.now() + DAILY_TIPS_CACHE_TTL_MS, payload })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function formatAiSourceLabel(source?: string): string {
+  if (!source) return "LimoCity Clinical AI";
+  if (source === "gemini-4-hydrogen" || source === "gemini-3.8-flash") {
+    return "Gemini 4 Hydrogen AI Medis";
+  }
+  return source;
+}
+
 export const DailyHealthTips: React.FC<DailyHealthTipsProps> = ({
   patient,
   onShowToast
@@ -55,60 +95,85 @@ export const DailyHealthTips: React.FC<DailyHealthTipsProps> = ({
   const [expandedRationale, setExpandedRationale] = useState<Record<string, boolean>>({});
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
-  
-  // Track last fetched patient ID to prevent redundant rapid loops
-  const lastFetchedIdRef = useRef<string>("");
+
+  const applyTipsPayload = (resJson: { success: boolean; data: any; source?: string }) => {
+    const rawTips: DailyHealthTip[] = (resJson.data.tips || []).map((t: any, idx: number) => ({
+      id: t.id || `ai-tip-${patient.id}-${Date.now()}-${idx}`,
+      category: t.category || "Aktivitas & Fisioterapi",
+      title: t.title || "Saran Kebugaran Harian",
+      shortAdvice: t.shortAdvice || "Pertahankan gaya hidup sehat seimbang.",
+      actionableStep: t.actionableStep || "Lakukan peregangan ringan.",
+      bestTime: t.bestTime || "Pagi 07:00",
+      importance: t.importance || "Penting",
+      scientificRationale: t.scientificRationale || "Mendukung homeostasis vitalitas tubuh.",
+      isCompleted: false
+    }));
+
+    setTipsData({
+      memberId: patient.id,
+      memberName: patient.name,
+      date: new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" }),
+      dailyFocusHeadline: resJson.data.dailyFocusHeadline || `Optimalisasi Vitalitas ${patient.role}`,
+      overallReadinessScore: resJson.data.overallReadinessScore || patient.overallHealthScore,
+      tips: rawTips,
+      source: formatAiSourceLabel(resJson.source)
+    });
+
+    setRefreshIteration(prev => prev + 1);
+  };
 
   // Fetch AI-generated dynamic tips from server on-demand without page reload
   const handleFetchAiTips = async (isManualClick: boolean = true) => {
+    if (!isManualClick) {
+      const cached = getCachedDailyTips(patient.id);
+      if (cached) {
+        applyTipsPayload(cached);
+        return;
+      }
+    }
+
     setLoading(true);
     if (isManualClick && onShowToast) {
       onShowToast(`Menghubungi Gemini AI Medis untuk saran harian baru ${patient.name}...`, "info");
     }
 
     try {
-      const response = await fetch("/api/ai/daily-tips", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          patient,
-          timestamp: Date.now()
-        }),
-      });
+      let requestPromise = !isManualClick ? inFlightDailyTipsMap.get(patient.id) : undefined;
+      if (!requestPromise) {
+        requestPromise = fetch("/api/ai/daily-tips", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            patient,
+            forceRefresh: isManualClick,
+            timestamp: Date.now()
+          }),
+        })
+          .then(async (response) => {
+            if (!response.ok) {
+              throw new Error(`HTTP ${response.status}`);
+            }
+            return response.json();
+          })
+          .finally(() => {
+            inFlightDailyTipsMap.delete(patient.id);
+          });
 
-      const resJson = await response.json();
-      if (resJson.success && resJson.data) {
-        const rawTips: DailyHealthTip[] = (resJson.data.tips || []).map((t: any, idx: number) => ({
-          id: t.id || `ai-tip-${patient.id}-${Date.now()}-${idx}`,
-          category: t.category || "Aktivitas & Fisioterapi",
-          title: t.title || "Saran Kebugaran Harian",
-          shortAdvice: t.shortAdvice || "Pertahankan gaya hidup sehat seimbang.",
-          actionableStep: t.actionableStep || "Lakukan peregangan ringan.",
-          bestTime: t.bestTime || "Pagi 07:00",
-          importance: t.importance || "Penting",
-          scientificRationale: t.scientificRationale || "Mendukung homeostasis vitalitas tubuh.",
-          isCompleted: false
-        }));
+        if (!isManualClick) {
+          inFlightDailyTipsMap.set(patient.id, requestPromise);
+        }
+      }
 
-        setTipsData({
-          memberId: patient.id,
-          memberName: patient.name,
-          date: new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" }),
-          dailyFocusHeadline: resJson.data.dailyFocusHeadline || `Optimalisasi Vitalitas ${patient.role}`,
-          overallReadinessScore: resJson.data.overallReadinessScore || patient.overallHealthScore,
-          tips: rawTips,
-          source: resJson.source === "gemini-3.8-flash" ? "Gemini 3.8 Flash AI Medis" : (resJson.source || "LimoCity Clinical AI")
-        });
-
-        // Trigger fadeIn animation for new tips
-        setRefreshIteration(prev => prev + 1);
+      const resJson = await requestPromise;
+      if (resJson?.success && resJson?.data && Array.isArray(resJson.data.tips) && resJson.data.tips.length > 0) {
+        setCachedDailyTips(patient.id, resJson);
+        applyTipsPayload(resJson);
 
         if (isManualClick && onShowToast) {
           onShowToast(`Saran kesehatan baru untuk ${patient.name} berhasil diperbarui oleh AI!`, "success");
         }
       }
-    } catch (err) {
-      console.error("Failed to generate AI daily health tips:", err);
+    } catch {
       if (isManualClick && onShowToast) {
         onShowToast("Gagal memperbarui saran AI, memuat rekomendasi klinis cadangan.", "warning");
       }
@@ -117,10 +182,15 @@ export const DailyHealthTips: React.FC<DailyHealthTipsProps> = ({
     }
   };
 
-  // Automatically load fresh AI tips every time the app opens, is refreshed, or patient changes
+  // Load cached or fresh AI tips when component mounts or patient changes
   useEffect(() => {
+    const cached = getCachedDailyTips(patient.id);
+    if (cached) {
+      applyTipsPayload(cached);
+      return;
+    }
+
     const defaultData = INITIAL_DAILY_HEALTH_TIPS[patient.id] || INITIAL_DAILY_HEALTH_TIPS["fam-01"];
-    // Set initial baseline immediately so UI is immediately visible without flicker
     setTipsData(prev => ({
       memberId: patient.id,
       memberName: patient.name,
@@ -131,9 +201,7 @@ export const DailyHealthTips: React.FC<DailyHealthTipsProps> = ({
       source: prev.source || "LimoCity Clinical AI"
     }));
 
-    // Trigger AI loading every time application is opened or refreshed
     handleFetchAiTips(false);
-    lastFetchedIdRef.current = patient.id;
   }, [patient.id]);
 
   // Toggle completion of a tip

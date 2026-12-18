@@ -76,7 +76,7 @@ export const INITIAL_HYDRATION_DATA: Record<string, SmartHydrationState> = {
       thayyibEtiquetteTip: "Duduklah dengan tenang, baca basmalah, dan teguk air dalam 3 tarikan nafas terpisah.",
       wearableContextSummary: "Apple Watch Ultra 2: 480 kkal aktif • 8.450 langkah • Jeda minum ~90 menit.",
       soundAlertNeeded: false,
-      sourceModel: "Gemini 3.8 Flash (Smart Hydration Engine)",
+      sourceModel: "Gemini 4 Hydrogen (Smart Hydration Engine)",
     },
   },
   "fam-02": {

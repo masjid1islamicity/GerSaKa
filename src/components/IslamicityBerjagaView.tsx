@@ -53,6 +53,7 @@ import {
 } from "lucide-react";
 import { fireBadgeCelebrationConfetti, fireGrandCelebration } from "../utils/confetti";
 import { playHydrationSoundChime } from "../utils/smartHydration";
+import { ThobibCilikProgram, ThobibSubView } from "./ThobibCilikProgram";
 
 interface IslamicityBerjagaViewProps {
   members: FamilyMember[];
@@ -64,6 +65,9 @@ interface IslamicityBerjagaViewProps {
   onSyncWearable?: () => void;
   isSyncing?: boolean;
   onOpenHariKesehatan?: () => void;
+  initialPillar?: BerjagaPillarId;
+  initialBerbekamMode?: "dewasa" | "thobib_cilik";
+  navigationKey?: number;
 }
 
 export const IslamicityBerjagaView: React.FC<IslamicityBerjagaViewProps> = ({
@@ -76,13 +80,30 @@ export const IslamicityBerjagaView: React.FC<IslamicityBerjagaViewProps> = ({
   onSyncWearable,
   isSyncing = false,
   onOpenHariKesehatan,
+  initialPillar,
+  initialBerbekamMode,
+  navigationKey,
 }) => {
   const activeMember = useMemo(() => {
     return members.find(m => m.id === selectedMemberId) || members[0];
   }, [members, selectedMemberId]);
 
-  // Active pillar tab
-  const [activePillar, setActivePillar] = useState<BerjagaPillarId>("bergerak");
+  // Active pillar tab & Berbekam sub-mode (Dewasa vs Thobib Cilik)
+  const [activePillar, setActivePillar] = useState<BerjagaPillarId>(initialPillar || "bergerak");
+  const [berbekamMode, setBerbekamMode] = useState<"dewasa" | "thobib_cilik">(initialBerbekamMode || "dewasa");
+  const [thobibNav, setThobibNav] = useState<{ subView: ThobibSubView; key: number }>({
+    subView: "kurikulum",
+    key: 0,
+  });
+
+  useEffect(() => {
+    if (initialPillar) {
+      setActivePillar(initialPillar);
+    }
+    if (initialBerbekamMode) {
+      setBerbekamMode(initialBerbekamMode);
+    }
+  }, [initialPillar, initialBerbekamMode, navigationKey]);
 
   // Hijri Date and Sunnah Bekam calculation
   const hijriInfo = useMemo(() => {
@@ -919,11 +940,78 @@ export const IslamicityBerjagaView: React.FC<IslamicityBerjagaViewProps> = ({
       )}
 
       {/* ------------------------------------------------------------------------- */}
-      {/* PILLAR 3: BERBEKAM (AL-HIJAMAH - THIBBUN NABAWI MEDIS) */}
+      {/* PILLAR 3: BERBEKAM (AL-HIJAMAH & PROGRAM THOBIB CILIK) */}
       {/* ------------------------------------------------------------------------- */}
       {activePillar === "berbekam" && (
         <div className="space-y-6">
-          
+          {/* Sub-Program Mode Switcher */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm">
+            <div className="space-y-0.5">
+              <div className="text-xs font-bold text-slate-900 dark:text-white">
+                Pilih Layanan Pilar Berbekam (Al-Hijamah)
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Beralih antara terapi bekam sunnah dewasa dan program kaderisasi edukatif Thobib (Bekam) Cilik.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-fit">
+              <button
+                type="button"
+                onClick={() => setBerbekamMode("dewasa")}
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  berbekamMode === "dewasa"
+                    ? "bg-white dark:bg-slate-900 text-red-700 dark:text-red-400 shadow-sm"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                Berbekam Dewasa (Al-Hijamah)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBerbekamMode("thobib_cilik");
+                  setThobibNav(prev => ({
+                    subView: prev.subView === "milestone" ? "kurikulum" : prev.subView,
+                    key: prev.key + 1,
+                  }));
+                }}
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  berbekamMode === "thobib_cilik" && thobibNav.subView !== "milestone"
+                    ? "bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-sm"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                Program Thobib (Bekam) Cilik
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBerbekamMode("thobib_cilik");
+                  setThobibNav(prev => ({ subView: "milestone", key: prev.key + 1 }));
+                }}
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  berbekamMode === "thobib_cilik" && thobibNav.subView === "milestone"
+                    ? "bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-300 shadow-sm"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                <Target className="w-3.5 h-3.5" />
+                <span>Milestone &amp; Sertifikat Cilik</span>
+              </button>
+            </div>
+          </div>
+
+          {berbekamMode === "thobib_cilik" ? (
+            <ThobibCilikProgram
+              activeMember={activeMember}
+              allMembers={members}
+              hijriDateText={`${hijriInfo.day} ${hijriInfo.monthName} ${hijriInfo.year} H`}
+              initialSubView={thobibNav.subView}
+              subViewNavKey={thobibNav.key}
+              onSubViewChange={(sv) => setThobibNav(prev => ({ ...prev, subView: sv }))}
+              onShowToast={onShowToast}
+            />
+          ) : (
           <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-sm space-y-6">
             
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
@@ -1100,6 +1188,7 @@ export const IslamicityBerjagaView: React.FC<IslamicityBerjagaViewProps> = ({
             </div>
 
           </div>
+          )}
 
         </div>
       )}
@@ -1715,6 +1804,27 @@ export const IslamicityBerjagaView: React.FC<IslamicityBerjagaViewProps> = ({
                 className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shrink-0 cursor-pointer"
               >
                 Buka Jurnal Sakinah Keluarga →
+              </button>
+            </div>
+
+            {/* Thobib Cilik Milestone & Fitness Certificate Shortcut */}
+            <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2.5">
+                <Award className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span className="text-slate-800 dark:text-amber-100 font-semibold">
+                  Kaderisasi Generasi Sehat: Pantau 8 milestone kebugaran &amp; terbitkan Sertifikat Kebugaran khusus Program Thobib (Bekam) Cilik.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActivePillar("berbekam");
+                  setBerbekamMode("thobib_cilik");
+                  setThobibNav(prev => ({ subView: "milestone", key: prev.key + 1 }));
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs shrink-0 whitespace-nowrap cursor-pointer transition-colors"
+              >
+                Milestone &amp; Sertifikat Thobib Cilik →
               </button>
             </div>
 

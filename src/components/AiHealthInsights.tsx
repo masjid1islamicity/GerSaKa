@@ -82,7 +82,7 @@ export const AiHealthInsights: React.FC<AiHealthInsightsProps> = ({
   const handleRefreshInsights = async () => {
     setIsLoading(true);
     try {
-      const freshData = await fetchAiHealthInsights(member);
+      const freshData = await fetchAiHealthInsights(member, true);
       setInsights(freshData);
       if (onShowToast) {
         onShowToast(
@@ -223,7 +223,7 @@ export const AiHealthInsights: React.FC<AiHealthInsightsProps> = ({
                     Tren: {insights.trendDirection}
                   </span>
                   <span className="text-xs text-slate-400">
-                    Model: {insights.sourceModel || "Gemini 3.8 Flash"}
+                    Model: {insights.sourceModel || "Gemini 4 Hydrogen"}
                   </span>
                 </div>
 

@@ -304,7 +304,7 @@ export function generateHeuristicProactiveAlerts(member: FamilyMember): Proactiv
     alerts,
     executiveSummary: `Pemindaian AI proaktif terhadap data telemetri ${device} milik ${member.name} mendeteksi ${alerts.filter(a => a.severity !== "stabilizing").length} sinyal deviasi fisiologis pra-kritis. Intervensi preventif dini disarankan untuk mencegah perburukan status kardiorespirasi.`,
     preventedCriticalCases: member.id === "fam-01" ? 4 : 2,
-    sourceModel: "Gemini 3.8 Flash & Clinical Early Anomaly Detector"
+    sourceModel: "Gemini 4 Hydrogen & Clinical Early Anomaly Detector"
   };
 }
 
